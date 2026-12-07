@@ -47,9 +47,11 @@ def chatml(messages):
 
 
 class Session:
-    def __init__(self):
+    def __init__(self, context=CONTEXT, log_path=None):
         self.process = None
         self.client = None
+        self.context = context
+        self.log_path = log_path or directory() / 'llama-clair.log'
 
     async def start(self):
         if self.client is not None:
@@ -61,9 +63,9 @@ class Session:
         key = secrets.token_urlsafe(32)
         args = [str(executable()), '-m', str(directory() / MODEL_FILE), '--host', '127.0.0.1',
                 '--port', str(port), '--api-key', key, '-dev', 'none', '-ngl', '0', '-np', '1',
-                '-c', str(CONTEXT), '-t', str(settings.threads), '-tb', str(settings.threads),
+                '-c', str(self.context), '-t', str(settings.threads), '-tb', str(settings.threads),
                 '--no-ui', '--no-warmup', '--no-cache-prompt', '--no-context-shift', '--fit', 'off']
-        with (directory() / 'llama-clair.log').open('wb') as log:
+        with self.log_path.open('wb') as log:
             self.process = subprocess.Popen(args, cwd=executable().parent, stdout=log,
                                             stderr=subprocess.STDOUT,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -78,7 +80,7 @@ class Session:
             except httpx.TransportError:
                 pass
             await asyncio.sleep(0.15)
-        raise ValueError('llama.cpp ne démarre pas. Consultez data/cpu-bench/llama-clair.log.')
+        raise ValueError(f'llama.cpp ne démarre pas. Consultez {self.log_path}.')
 
     async def close(self):
         if self.process is not None:
@@ -119,7 +121,7 @@ class Session:
             raise ValueError('Le flux llama.cpp s’est interrompu avant la fin.')
         timing = final.get('timings', {})
         yield {'type': 'llm_metrics', 'metrics': {
-            'runtime': 'llamacpp', 'model': MODEL, 'device': 'cpu', 'context': CONTEXT,
+            'runtime': 'llamacpp', 'model': MODEL, 'device': 'cpu', 'context': self.context,
             'threads': settings.threads, 'load_ms': load, 'first_token_ms': first,
             'generation_ms': (time.perf_counter() - start) * 1000,
             'prompt_tokens': timing.get('prompt_n'), 'output_tokens': timing.get('predicted_n'),

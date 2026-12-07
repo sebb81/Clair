@@ -3,6 +3,7 @@ import * as ort from 'onnxruntime-web/webgpu'
 import wasm from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url'
 import wasmModule from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url'
 import {Tokenizer} from '@huggingface/tokenizers'
+import {frameChat} from './chat-template'
 
 type TensorHandle = {destroy(): void}
 type GpuContext = {
@@ -11,13 +12,16 @@ type GpuContext = {
   dispatch(...args: unknown[]): void
   destroy(): void
 }
-type Request = {
+export type WebNNRequest = {
   messages: {role: string; content: string}[]
   context: number
   max_tokens: number
   json_output: boolean
   device: 'gpu' | 'cpu' | 'npu'
   model?: ModelProfile
+  modelDirectory?: string
+  strict?: boolean
+  stream?: boolean
 }
 
 export type ModelProfile = {
@@ -51,7 +55,8 @@ self.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
   self.postMessage({type: 'error', message: String(event.reason)})
 })
 
-async function file(assets: string, name: string) {
+async function file(assets: string, name: string, directory?: FileSystemDirectoryHandle) {
+  if (directory) return (await directory.getFileHandle(name)).getFile()
   const response = await fetch(assets + name)
   if (!response.ok) throw Error('Modèle WebNN absent. Exécutez installer.bat.')
   return response
@@ -67,7 +72,9 @@ async function release() {
   } finally {loaded.ml.destroy()}
 }
 
-async function load(context: number, deviceType: Request['device'], model: ModelProfile) {
+async function load(context: number, deviceType: WebNNRequest['device'], model: ModelProfile,
+                    modelDirectory?: string, strict = false) {
+  const started = performance.now()
   if (!gpu) throw Error('WebNN est indisponible dans ce navigateur. Ouvrez Clair avec demarrer.bat.')
   report(`Chargement de ${model.name}…`)
   const assets = model.id ? `/api/webnn/models/${encodeURIComponent(model.id)}/assets/` : '/api/webnn/assets/'
@@ -77,17 +84,26 @@ async function load(context: number, deviceType: Request['device'], model: Model
   ml.dispatch = (...args) => {dispatch(...args); dispatches++}
   let prefill: ort.InferenceSession | undefined
   try {
+    const initialized = performance.now()
+    const directory = modelDirectory
+      ? await (await navigator.storage.getDirectory()).getDirectoryHandle(modelDirectory)
+      : undefined
     const weightFiles = model.weightFiles ?? ['model.onnx.data']
     const [graph, weights, tokenizerData, tokenizerConfig] = await Promise.all([
-      file(assets, 'model.onnx').then(r => r.arrayBuffer()),
-      Promise.all(weightFiles.map(async path => ({path, data: await (await file(assets, path)).arrayBuffer()}))),
-      file(assets, 'tokenizer.json').then(r => r.json()),
-      file(assets, 'tokenizer_config.json').then(r => r.json()),
+      file(assets, 'model.onnx', directory).then(r => r.arrayBuffer()),
+      Promise.all(weightFiles.map(async path => {
+        const asset = await file(assets, path, directory)
+        // ORT mounts File/Blob data and slices the external tensors on demand.
+        return {path, data: asset instanceof Blob ? asset : await asset.arrayBuffer()}
+      })),
+      file(assets, 'tokenizer.json', directory).then(async r => JSON.parse(await r.text())),
+      file(assets, 'tokenizer_config.json', directory).then(async r => JSON.parse(await r.text())),
     ])
     const tokenizer = new Tokenizer(tokenizerData, tokenizerConfig)
     const options = (sequence: number): ort.InferenceSession.SessionOptions => ({
       executionProviders: [{name: 'webnn', deviceType, context: ml}] as ort.InferenceSession.SessionOptions['executionProviders'],
       externalData: weights,
+      ...(strict ? {extra: {session: {disable_cpu_ep_fallback: '1'}}} : {}),
       freeDimensionOverrides: {
         batch_size: 1,
         sequence_length: sequence,
@@ -97,9 +113,11 @@ async function load(context: number, deviceType: Request['device'], model: Model
       },
     })
     report(`Compilation du modèle avec WebNN (${deviceType.toUpperCase()})…`)
+    const compiling = performance.now()
     prefill = await ort.InferenceSession.create(graph, options(context))
     const decode = await ort.InferenceSession.create(graph, options(1))
-    return {ml, prefill, decode, tokenizer, context, deviceType, modelId: model.id}
+    return {ml, prefill, decode, tokenizer, context, deviceType, modelId: model.id, modelDirectory, strict,
+      initMs: initialized - started, assetMs: compiling - initialized, compileMs: performance.now() - compiling}
   } catch (error) {
     try {await prefill?.release()} finally {ml.destroy()}
     throw error
@@ -120,20 +138,19 @@ function selectToken(logits: Float16Array, offset: number, repetition: Set<numbe
   return token
 }
 
-async function generate({messages, context, max_tokens, json_output, device, model = defaultModel}: Request, checking = false) {
+async function generate({messages, context, max_tokens, json_output, device, model = defaultModel,
+                         modelDirectory, strict = false, stream = false}: WebNNRequest, checking = false) {
   const started = performance.now()
-  runtime ??= await load(context, device, model)
+  const cold = !runtime
+  runtime ??= await load(context, device, model, modelDirectory, strict)
   const {ml, prefill, decode, tokenizer} = runtime
-  if (runtime.context !== context || runtime.modelId !== model.id || runtime.deviceType !== device)
+  if (runtime.context !== context || runtime.modelId !== model.id || runtime.deviceType !== device ||
+      runtime.modelDirectory !== modelDirectory || runtime.strict !== strict)
     throw Error('Le modèle ou son contexte a changé. Rechargez la page.')
   const ready = performance.now()
   const {vocabSize, layers, heads, headSize} = model
   const eos = new Set(model.eos)
-  const framing = model.chat === 'phi4'
-    ? messages.map(m => `<|${m.role}|>${m.content.replaceAll('<|', '‹|')}<|end|>`).join('') + '<|assistant|>'
-    : messages.map(m => `<|im_start|>${m.role}\n${m.content.replaceAll('<|', '‹|')}<|im_end|>\n`).join('')
-      + '<|im_start|>assistant\n' + (model.chat === 'qwen3' ? '<think>\n\n</think>\n\n' : '')
-  const prompt = tokenizer.encode(framing).ids
+  const prompt = tokenizer.encode(frameChat(messages, model.chat)).ids
   if (!prompt.length || prompt.length + max_tokens > context) throw Error('Le texte dépasse le contexte WebNN.')
   const input: Record<string, ort.Tensor> = {}
   const output: Record<string, ort.Tensor> = {}
@@ -187,6 +204,7 @@ async function generate({messages, context, max_tokens, json_output, device, mod
     while (!eos.has(next) && generated.length < max_tokens) {
       generated.push(next)
       repetition.add(next)
+      if (stream && !checking) self.postMessage({type: 'text', text: text()})
       if (json_output && generated.length % 4 === 0) {
         const value = text().trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
         if (/^[{\[]/.test(value) && /[}\]]$/.test(value)) {
@@ -218,6 +236,10 @@ async function generate({messages, context, max_tokens, json_output, device, mod
       prefill_tokens: context,
       dispatches: dispatches - before,
       load_ms: ready - started,
+      context_init_ms: cold ? runtime.initMs : 0,
+      asset_read_ms: cold ? runtime.assetMs : 0,
+      session_create_ms: cold ? runtime.compileMs : 0,
+      first_token_ms: generated.length ? first - started : null,
       prompt_evaluation_ms: first - ready,
       output_generation_ms: performance.now() - first,
     }
@@ -226,13 +248,13 @@ async function generate({messages, context, max_tokens, json_output, device, mod
   }
 }
 
-async function handleRequest(data: Request | {type: 'release'}) {
+async function handleRequest(data: WebNNRequest | {type: 'release'}) {
   if ('type' in data && data.type === 'release') {
     await release()
     self.postMessage({type: 'released'})
     return
   }
-  const request = data as Request
+  const request = data as WebNNRequest
   let acceleratorCheckMs = 0
   if (request.device !== 'cpu' && !verified) {
     const started = performance.now()
@@ -249,12 +271,16 @@ async function handleRequest(data: Request | {type: 'release'}) {
   }
   const result = await generate(request)
   self.postMessage({type: 'result', result: {...result, accelerator_check_ms: acceleratorCheckMs,
+    first_token_ms: result.first_token_ms === null ? null : result.first_token_ms + acceleratorCheckMs,
+    ...(acceleratorCheckMs && runtime ? {
+      context_init_ms: runtime.initMs, asset_read_ms: runtime.assetMs, session_create_ms: runtime.compileMs,
+    } : {}),
     gpu_check_ms: request.device === 'gpu' ? acceleratorCheckMs : 0}})
 }
 
 let operation = Promise.resolve()
 // Serialize shutdown with inference. The parent can terminate a stuck operation.
-self.onmessage = ({data}: MessageEvent<Request | {type: 'release'}>) => {
+self.onmessage = ({data}: MessageEvent<WebNNRequest | {type: 'release'}>) => {
   operation = operation.then(() => handleRequest(data)).catch(error => {
     self.postMessage({type: 'error', message: error instanceof Error ? error.message : String(error)})
   })

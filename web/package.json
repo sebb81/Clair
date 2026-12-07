@@ -6,13 +6,18 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
+    "build:browser": "tsc -b && node scripts/build-browser.mjs",
+    "serve:browser": "node scripts/serve-browser.mjs",
     "check": "tsc -b"
   },
   "dependencies": {
     "@huggingface/tokenizers": "0.2.0",
+    "@noble/hashes": "2.0.1",
     "@wllama/wllama": "4.0.0",
+    "fflate": "0.8.2",
     "lucide-react": "^0.468.0",
     "onnxruntime-web": "1.31.1",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.0.0"

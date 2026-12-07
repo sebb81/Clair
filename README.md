@@ -1,5 +1,9 @@
 # Clair — analyse documentaire IA locale
 
+**Mode navigateur sur hébergement statique.** Importez des PDF, DOCX et TXT, puis analysez-les directement dans Edge ou Chrome avec Qwen3 4B WebNN. Le poste client utilise le navigateur. Le modèle et l’interface restent disponibles hors ligne après préparation. Voir le [guide de déploiement et de validation](docs/MODE_NAVIGATEUR.md) et le [journal des changements](CHANGELOG.md).
+
+## Clair classique
+
 Chargez un PDF, DOCX ou TXT, posez vos questions en français et consultez les passages sources. Pour les questions et les résumés, Clair propose **WebNN**, **llama.cpp sur CPU** et **Wllama sur CPU ou WebGPU dans Edge**. Le choix **Automatique** utilise **Qwen3 4B WebNN** s'il est installé. Le serveur local extrait le texte, choisit les passages et vérifie les références. Aucun document ni question n'est transmis à une API cloud.
 
 **Pour expliquer l'application :** lire [Comprendre le fonctionnement](docs/FONCTIONNEMENT.md), avec un schéma, les deux modes de résumé et une explication à reprendre à l'oral. L'[index de la documentation](docs/README.md) distingue les guides actuels des anciens rapports et captures. Documentation relue le 18 novembre 2026.

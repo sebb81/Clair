@@ -1,0 +1,28 @@
+{
+  "id": "qwen3-4b-webnn-v3",
+  "source": "webai-community/ai-models",
+  "revision": "e3a73840b0df9378a2d32650c751ab638a9b49a1",
+  "baseModel": "Qwen/Qwen3-4B",
+  "license": "Apache-2.0",
+  "quantization": "ONNX INT4",
+  "profile": {
+    "id": "qwen3-4b",
+    "name": "Qwen3 4B INT4",
+    "vocabSize": 151936,
+    "eos": [151645, 151643],
+    "layers": 36,
+    "heads": 8,
+    "headSize": 128,
+    "chat": "qwen3",
+    "noPositionInput": true,
+    "selectedLogits": true,
+    "weightFiles": ["weights-0.data", "weights-1.data"]
+  },
+  "files": [
+    {"name": "model.onnx", "size": 419434, "sha256": "68a4b29467a57e89d0d97678374482b028e9a03c8d9af28af03d1497e13fe0fb"},
+    {"name": "tokenizer.json", "size": 11422654, "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"},
+    {"name": "tokenizer_config.json", "size": 5642, "sha256": "bb4a4119410e61c1bd90d6746d0ae517a996df2b72d5b03f810d219b8a88dee4"},
+    {"name": "weights-0.data", "size": 1609956352, "sha256": "6c7d9a127f5b02256e22767fe4014099bf3373f3032835b973eed4ee2b6fc81a"},
+    {"name": "weights-1.data", "size": 857927680, "sha256": "834eebc0e368fee3f9bcb27cc654d3927ec8032f7f97fe541ef1ad631c286870"}
+  ]
+}
